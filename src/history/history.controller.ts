@@ -1,34 +1,31 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Req, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Request } from 'express';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { HistoryService } from './history.service';
-import { CreateHistoryDto } from './dto/create-history.dto';
-import { UpdateHistoryDto } from './dto/update-history.dto';
+import { NotFoundResponse, OkResponse, UnauthorizedResponse } from '../common/Swagger/responses/api-responses';
 
+type AuthenticatedRequest = Request & { user: { id: string } };
+
+@ApiTags('Histórico')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
 @Controller('history')
 export class HistoryController {
   constructor(private readonly historyService: HistoryService) {}
 
-  @Post()
-  create(@Body() createHistoryDto: CreateHistoryDto) {
-    return this.historyService.create(createHistoryDto);
-  }
-
   @Get()
-  findAll() {
-    return this.historyService.findAll();
+  @OkResponse('Histórico do usuário autenticado')
+  @UnauthorizedResponse()
+  findAll(@Req() request: AuthenticatedRequest) {
+    return this.historyService.findAllForUser(request.user.id);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.historyService.findOne(+id);
-  }
-
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() updateHistoryDto: UpdateHistoryDto) {
-    return this.historyService.update(+id, updateHistoryDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.historyService.remove(+id);
+  @OkResponse('Notificação do histórico')
+  @UnauthorizedResponse()
+  @NotFoundResponse()
+  findOne(@Param('id', ParseUUIDPipe) id: string, @Req() request: AuthenticatedRequest) {
+    return this.historyService.findOneForUser(id, request.user.id);
   }
 }
