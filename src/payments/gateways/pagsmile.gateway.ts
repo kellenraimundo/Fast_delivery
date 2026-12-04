@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { GatewayOutcomeUnknownException } from './gateway-outcome-unknown.exception';
 import {
   CreateGatewayPayment,
   GatewayPaymentResult,
@@ -71,14 +72,14 @@ export class PagsmileGateway implements PaymentGateway {
         signal: AbortSignal.timeout(15_000),
       });
     } catch {
-      throw new ServiceUnavailableException('Não foi possível conectar ao gateway Pagsmile');
+      throw new GatewayOutcomeUnknownException('Não foi possível conectar ao gateway Pagsmile');
     }
 
     let data: PagsmileCreateResponse;
     try {
       data = (await response.json()) as PagsmileCreateResponse;
     } catch {
-      throw new BadGatewayException('Resposta inválida recebida do gateway Pagsmile');
+      throw new GatewayOutcomeUnknownException('Resposta inválida recebida do gateway Pagsmile');
     }
 
     if (!response.ok || String(data.code) !== '10000') {
@@ -90,7 +91,7 @@ export class PagsmileGateway implements PaymentGateway {
     }
 
     if (data.out_trade_no !== input.orderId) {
-      throw new BadGatewayException('O gateway Pagsmile retornou um pedido diferente');
+      throw new GatewayOutcomeUnknownException('O gateway Pagsmile retornou um pedido diferente');
     }
 
     return {

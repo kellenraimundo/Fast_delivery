@@ -8,6 +8,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { User } from '../../users/entities/user.entity';
+import { Order } from '../../orders/entities/order.entity';
 
 export enum PaymentStatus {
   CREATING = 'CREATING',
@@ -28,6 +29,10 @@ export class Payment {
   @ManyToOne(() => User, { nullable: false, onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'user_id' })
   user: User;
+
+  @ManyToOne(() => Order, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'order_id' })
+  order: Order | null;
 
   @Column({ name: 'merchant_order_id', unique: true, length: 64 })
   merchantOrderId: string;

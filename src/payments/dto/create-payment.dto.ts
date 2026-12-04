@@ -1,22 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNumberString, IsOptional, IsString, IsUrl, Length, Matches, MaxLength } from 'class-validator';
+import { IsOptional, IsString, IsUrl, IsUUID, MaxLength } from 'class-validator';
 
 export class CreatePaymentDto {
-  @ApiProperty({ example: '49.90', description: 'Valor em moeda, com até duas casas decimais' })
-  @IsNumberString({ no_symbols: false })
-  @Matches(/^\d{1,10}(\.\d{1,2})?$/)
-  amount: string;
-
-  @ApiProperty({ example: 'BRL', minLength: 3, maxLength: 3 })
+  @ApiProperty({ example: '29611942-8e90-49f9-a4a6-79a2a6a9434a' })
   @IsString()
-  @Length(3, 3)
-  @Matches(/^[A-Z]{3}$/)
-  currency: string;
-
-  @ApiProperty({ example: 'Pedido de almoço' })
-  @IsString()
-  @MaxLength(128)
-  subject: string;
+  @IsUUID()
+  orderId: string;
 
   @ApiProperty({ example: 'https://loja.example.com/pagamento/retorno' })
   @IsUrl({ require_protocol: true })

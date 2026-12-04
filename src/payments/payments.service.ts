@@ -1,20 +1,23 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
-  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { Repository } from 'typeorm';
 import { User } from '../users/entities/user.entity';
+import { Order, OrderStatus } from '../orders/entities/order.entity';
+import { OrderItem } from '../orders/entities/order-item.entity';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { PagsmileNotificationDto } from './dto/pagsmile-notification.dto';
 import { Payment, PaymentStatus } from './entities/payment.entity';
 import { HistoryService } from '../history/history.service';
 import { PAYMENT_GATEWAY } from './gateways/payment-gateway.interface';
+import { GatewayOutcomeUnknownException } from './gateways/gateway-outcome-unknown.exception';
 import type {
   GatewayPaymentResult,
   PaymentGateway,
@@ -24,48 +27,73 @@ import type {
 export class PaymentsService {
   constructor(
     @InjectRepository(Payment) private readonly payments: Repository<Payment>,
-    @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(Order) private readonly orders: Repository<Order>,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
     private readonly history: HistoryService,
   ) {}
 
   async create(userId: string, input: CreatePaymentDto) {
-    const user = await this.users.findOne({ where: { id: userId } });
-    if (!user) throw new NotFoundException('Usuário não encontrado');
+    const { payment, itemSummary } = await this.payments.manager.transaction(async (manager) => {
+      const order = await manager.getRepository(Order).findOne({
+        where: { id: input.orderId, user: { id: userId } },
+        lock: { mode: 'pessimistic_write', tables: ['orders'] },
+      });
+      if (!order) throw new NotFoundException('Pedido não encontrado');
+      if (order.status !== OrderStatus.CREATED) {
+        throw new ConflictException('O pedido já possui um pagamento em andamento ou foi finalizado');
+      }
 
-    const payment = this.payments.create({
-      user,
-      merchantOrderId: `FD${randomUUID().replaceAll('-', '').toUpperCase()}`,
-      amount: input.amount,
-      currency: input.currency,
-      subject: input.subject,
-      status: PaymentStatus.CREATING,
+      const items = await manager.getRepository(OrderItem).find({
+        where: { order: { id: order.id } },
+      });
+      if (items.length === 0) throw new BadRequestException('O pedido não possui itens');
+
+      order.status = OrderStatus.PAYMENT_PENDING;
+      await manager.getRepository(Order).save(order);
+      const payment = manager.getRepository(Payment).create({
+        user: { id: userId } as User,
+        order,
+        merchantOrderId: `FD${randomUUID().replaceAll('-', '').toUpperCase()}`,
+        amount: order.totalAmount,
+        currency: order.currency,
+        subject: `Pedido ${order.orderNumber}`,
+        status: PaymentStatus.CREATING,
+      });
+      await manager.getRepository(Payment).save(payment);
+      return {
+        payment,
+        itemSummary: items.map((item) => `${item.name} x${item.quantity}`).join(', ').slice(0, 255),
+      };
     });
-    await this.payments.save(payment);
 
     let gatewayResult: GatewayPaymentResult;
     try {
       gatewayResult = await this.gateway.createPayment({
         orderId: payment.merchantOrderId,
-        userId: user.id,
+        userId,
         amount: payment.amount,
         currency: payment.currency,
         subject: payment.subject,
-        content: input.content,
+        content: input.content || itemSummary,
         method: input.method,
         returnUrl: input.returnUrl,
       });
     } catch (error) {
       // On timeouts the provider may have created the order and still send a webhook.
-      if (!(error instanceof ServiceUnavailableException)) {
+      if (!(error instanceof GatewayOutcomeUnknownException)) {
         await this.payments.manager.transaction(async (manager) => {
           const current = await manager.getRepository(Payment).findOne({
             where: { id: payment.id },
-            lock: { mode: 'pessimistic_write' },
+            relations: { order: true },
+            lock: { mode: 'pessimistic_write', tables: ['payments'] },
           });
           if (current?.status === PaymentStatus.CREATING) {
             current.status = PaymentStatus.FAILED;
             await manager.getRepository(Payment).save(current);
+            if (current.order?.status === OrderStatus.PAYMENT_PENDING) {
+              current.order.status = OrderStatus.CREATED;
+              await manager.getRepository(Order).save(current.order);
+            }
           }
         });
       }
@@ -75,7 +103,8 @@ export class PaymentsService {
     const updated = await this.payments.manager.transaction(async (manager) => {
       const current = await manager.getRepository(Payment).findOne({
         where: { id: payment.id },
-        lock: { mode: 'pessimistic_write' },
+        relations: { order: true },
+        lock: { mode: 'pessimistic_write', tables: ['payments'] },
       });
       if (!current) throw new NotFoundException('Pagamento não encontrado');
 
@@ -96,6 +125,7 @@ export class PaymentsService {
   async findAllForUser(userId: string) {
     const payments = await this.payments.find({
       where: { user: { id: userId } },
+      relations: { order: true },
       order: { createdAt: 'DESC' },
     });
     return payments.map((payment) => this.toResponse(payment));
@@ -104,6 +134,7 @@ export class PaymentsService {
   async findOneForUser(id: string, userId: string) {
     const payment = await this.payments.findOne({
       where: { id, user: { id: userId } },
+      relations: { order: true },
     });
     if (!payment) throw new NotFoundException('Pagamento não encontrado');
     return this.toResponse(payment);
@@ -127,8 +158,8 @@ export class PaymentsService {
     await this.payments.manager.transaction(async (manager) => {
       const payment = await manager.getRepository(Payment).findOne({
         where: { merchantOrderId: notification.out_trade_no },
-        relations: { user: true },
-        lock: { mode: 'pessimistic_write' },
+        relations: { user: true, order: true },
+        lock: { mode: 'pessimistic_write', tables: ['payments'] },
       });
       if (!payment) throw new NotFoundException('Pagamento não encontrado');
 
@@ -156,6 +187,10 @@ export class PaymentsService {
       payment.status = targetStatus;
       if (notification.trade_no) payment.providerTransactionId = notification.trade_no;
       await manager.getRepository(Payment).save(payment);
+      if (payment.order) {
+        payment.order.status = this.mapOrderStatus(targetStatus, payment.order.status);
+        await manager.getRepository(Order).save(payment.order);
+      }
       await this.history.recordPaymentStatus(
         manager,
         payment,
@@ -170,7 +205,8 @@ export class PaymentsService {
   private toResponse(payment: Payment) {
     return {
       id: payment.id,
-      orderId: payment.merchantOrderId,
+      orderId: payment.order?.id ?? null,
+      paymentReference: payment.merchantOrderId,
       providerTransactionId: payment.providerTransactionId,
       amount: payment.amount,
       currency: payment.currency,
@@ -209,6 +245,23 @@ export class PaymentsService {
         .map((field) => [field, response[field]]),
     );
     return Object.keys(details).length > 0 ? details : null;
+  }
+
+  private mapOrderStatus(paymentStatus: PaymentStatus, current: OrderStatus): OrderStatus {
+    switch (paymentStatus) {
+      case PaymentStatus.PAID:
+        return OrderStatus.PAID;
+      case PaymentStatus.REFUNDED:
+        return OrderStatus.REFUNDED;
+      case PaymentStatus.CHARGEBACK:
+        return OrderStatus.CHARGEBACK;
+      case PaymentStatus.FAILED:
+      case PaymentStatus.CANCELLED:
+      case PaymentStatus.EXPIRED:
+        return current === OrderStatus.PAYMENT_PENDING ? OrderStatus.CREATED : current;
+      default:
+        return current;
+    }
   }
 
   private mapProviderStatus(providerStatus: string): PaymentStatus | null {

@@ -24,23 +24,36 @@ Swagger UI: `http://localhost:3000/api/docs`.
 
 ## Pagamentos Pagsmile
 
+- `POST /orders` — cria um pedido com itens; o total é calculado no servidor.
+- `GET /orders` e `GET /orders/:id` — consulta pedidos do usuário autenticado.
 - `POST /payments` — cria pagamento pendente e retorna `checkoutUrl`; exige Bearer token.
 - `GET /payments` — lista os pagamentos do usuário autenticado.
 - `GET /payments/:id` — consulta um pagamento do próprio usuário.
 - `POST /payments/webhook` — callback público da Pagsmile, validado pelo header `Pagsmile-Signature` sobre o corpo original.
 - `GET /history` e `GET /history/:id` — consulta notificações/histórico do próprio usuário; exigem Bearer token.
 
-Exemplo de `POST /payments` (com `Authorization: Bearer <token>`):
+Exemplo de `POST /orders` (com `Authorization: Bearer <token>`):
 
 ```json
 {
-  "amount": "49.90",
   "currency": "BRL",
-  "subject": "Pedido de almoço",
+  "items": [
+    { "name": "Combo almoço", "unitPrice": "24.90", "quantity": 2 }
+  ]
+}
+```
+
+Para pagar, envie o `orderId` retornado pelo pedido em `POST /payments`, junto com `returnUrl` e opcionalmente `method` (por exemplo, `PIX`):
+
+```json
+{
+  "orderId": "29611942-8e90-49f9-a4a6-79a2a6a9434a",
   "returnUrl": "https://loja.example.com/pagamento/retorno",
   "method": "PIX"
 }
 ```
+
+Preço unitário é recebido na criação do pedido porque o projeto ainda não tem um catálogo de produtos; em produção, o valor deve vir de um catálogo confiável no servidor.
 
 Configure `PAGSMILE_APP_ID`, `PAGSMILE_SECRET_KEY` (security key) e `PAGSMILE_NOTIFY_URL` no `.env`. O adapter envia a credencial Basic exigida pela Pagsmile; a URL de callback precisa ser pública para receber notificações. O exemplo usa o gateway de teste; troque `PAGSMILE_BASE_URL` para `https://gateway.pagsmile.com` em produção, junto das credenciais de produção.
 
