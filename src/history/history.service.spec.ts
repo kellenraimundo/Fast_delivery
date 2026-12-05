@@ -1,4 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { History } from './entities/history.entity';
 import { HistoryService } from './history.service';
 
 describe('HistoryService', () => {
@@ -6,7 +8,16 @@ describe('HistoryService', () => {
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [HistoryService],
+      providers: [
+        HistoryService,
+        {
+          provide: getRepositoryToken(History),
+          useValue: {
+            find: jest.fn(),
+            findOne: jest.fn(),
+          },
+        },
+      ],
     }).compile();
 
     service = module.get<HistoryService>(HistoryService);

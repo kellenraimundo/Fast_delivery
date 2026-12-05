@@ -1,9 +1,8 @@
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CreatePaymentDto } from './dto/create-payment.dto';
-import { PagsmileNotificationDto } from './dto/pagsmile-notification.dto';
 import { PaymentsService } from './payments.service';
 import {
   CreatedResponse,
@@ -47,14 +46,4 @@ export class PaymentsController {
     return this.paymentsService.findOneForUser(id, request.user.id);
   }
 
-  @Post('webhook')
-  @HttpCode(HttpStatus.OK)
-  @OkResponse('Notificação Pagsmile processada')
-  handleWebhook(
-    @Body() body: PagsmileNotificationDto,
-    @Req() request: Request & { rawBody?: Buffer },
-    @Headers() headers: Record<string, string | string[] | undefined>,
-  ) {
-    return this.paymentsService.processWebhook(body, request.rawBody, headers);
-  }
 }

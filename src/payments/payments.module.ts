@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { HistoryModule } from '../history/history.module';
@@ -8,8 +8,10 @@ import { User } from '../users/entities/user.entity';
 import { Payment } from './entities/payment.entity';
 import { PAYMENT_GATEWAY } from './gateways/payment-gateway.interface';
 import { PagsmileGateway } from './gateways/pagsmile.gateway';
+import { PagsmileMockService } from './gateways/pagsmile-mock.service';
 import { PaymentsService } from './payments.service';
 import { PaymentsController } from './payments.controller';
+import { PagsmileWebhookController } from './pagsmile-webhook.controller';
 
 @Module({
   imports: [
@@ -18,11 +20,20 @@ import { PaymentsController } from './payments.controller';
     AuthModule,
     HistoryModule,
   ],
-  controllers: [PaymentsController],
+  controllers: [PaymentsController, PagsmileWebhookController],
   providers: [
     PaymentsService,
     PagsmileGateway,
-    { provide: PAYMENT_GATEWAY, useExisting: PagsmileGateway },
+    PagsmileMockService,
+    {
+      provide: PAYMENT_GATEWAY,
+      inject: [ConfigService, PagsmileGateway, PagsmileMockService],
+      useFactory: (
+        config: ConfigService,
+        pagsmile: PagsmileGateway,
+        mock: PagsmileMockService,
+      ) => config.get<string>('PAGSMILE_MOCK')?.toLowerCase() === 'true' ? mock : pagsmile,
+    },
   ],
 })
 export class PaymentsModule {}

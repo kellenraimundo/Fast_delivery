@@ -4,8 +4,9 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import axios from 'axios';
 import { GatewayOutcomeUnknownException } from './gateway-outcome-unknown.exception';
+import { verifyPagsmileSignature } from './pagsmile-signature';
 import {
   CreateGatewayPayment,
   GatewayPaymentResult,
@@ -31,13 +32,13 @@ export class PagsmileGateway implements PaymentGateway {
 
   constructor(config: ConfigService) {
     this.appId = config.get<string>('PAGSMILE_APP_ID') || config.get<string>('PAGSMILE_MERCHANT_ID') || '';
-    this.appSecret = config.get<string>('PAGSMILE_SECRET_KEY') || '';
+    this.appSecret = config.get<string>('PAGSMILE_SECURITY_KEY') || config.get<string>('PAGSMILE_SECRET_KEY') || '';
     this.baseUrl = (config.get<string>('PAGSMILE_BASE_URL') || 'https://gateway-test.pagsmile.com').replace(/\/$/, '');
     this.notifyUrl = config.get<string>('PAGSMILE_NOTIFY_URL') || '';
     this.region = config.get<string>('PAGSMILE_REGION') || '';
   }
 
-  async createPayment(input: CreateGatewayPayment): Promise<GatewayPaymentResult> {
+  async createPayin(input: CreateGatewayPayment): Promise<GatewayPaymentResult> {
     this.assertConfigured();
 
     const payload: Record<string, string | string[]> = {
@@ -57,32 +58,30 @@ export class PagsmileGateway implements PaymentGateway {
     if (input.method) payload.method = input.method;
     if (this.region) payload.regions = [this.region];
 
-    const body = JSON.stringify(payload);
     const authorization = Buffer.from(`${this.appId}:${this.appSecret}`).toString('base64');
 
-    let response: Response;
+    let data: PagsmileCreateResponse;
+    let statusCode: number;
     try {
-      response = await fetch(`${this.baseUrl}/trade/create`, {
-        method: 'POST',
-        headers: {
+      const response = await axios.post<PagsmileCreateResponse>(
+        `${this.baseUrl}/trade/create`,
+        payload,
+        {
+          timeout: 15_000,
+          validateStatus: () => true,
+          headers: {
           'Content-Type': 'application/json',
           Authorization: `Basic ${authorization}`,
         },
-        body,
-        signal: AbortSignal.timeout(15_000),
-      });
+        },
+      );
+      data = response.data;
+      statusCode = response.status;
     } catch {
       throw new GatewayOutcomeUnknownException('Não foi possível conectar ao gateway Pagsmile');
     }
 
-    let data: PagsmileCreateResponse;
-    try {
-      data = (await response.json()) as PagsmileCreateResponse;
-    } catch {
-      throw new GatewayOutcomeUnknownException('Resposta inválida recebida do gateway Pagsmile');
-    }
-
-    if (!response.ok || String(data.code) !== '10000') {
+    if (statusCode >= 400 || String(data.code) !== '10000') {
       throw new BadGatewayException({
         message: 'O gateway Pagsmile não aceitou o pagamento',
         providerCode: data.code,
@@ -111,39 +110,17 @@ export class PagsmileGateway implements PaymentGateway {
     headers: Record<string, string | string[] | undefined>,
     notificationAppId?: string,
   ): boolean {
-    if (!this.appId || !this.appSecret) return false;
     const header = (key: string) => {
       const value = headers[key] ?? headers[key.toLowerCase()];
       return Array.isArray(value) ? value[0] : value;
     };
-    const signatureHeader = header('pagsmile-signature');
-    if (!signatureHeader || notificationAppId !== this.appId) return false;
-    const parts = Object.fromEntries(
-      signatureHeader.split(',').map((part) => {
-        const separator = part.indexOf('=');
-        return separator === -1
-          ? ['', '']
-          : [part.slice(0, separator).trim(), part.slice(separator + 1).trim()];
-      }),
+    return verifyPagsmileSignature(
+      rawBody,
+      header('pagsmile-signature'),
+      this.appSecret,
+      this.appId,
+      notificationAppId,
     );
-    const timestamp = parts.t;
-    const signature = parts.v2;
-    if (
-      !timestamp ||
-      !/^\d+$/.test(timestamp) ||
-      !signature ||
-      !/^[a-f\d]{64}$/i.test(signature) ||
-      Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300
-    ) return false;
-
-    const expected = createHmac('sha256', this.appSecret).update(rawBody).digest();
-    let actual: Buffer;
-    try {
-      actual = Buffer.from(signature, 'hex');
-    } catch {
-      return false;
-    }
-    return actual.length === expected.length && timingSafeEqual(actual, expected);
   }
 
   private providerTimestamp(): string {

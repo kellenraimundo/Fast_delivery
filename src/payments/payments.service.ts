@@ -33,12 +33,14 @@ export class PaymentsService {
   ) {}
 
   async create(userId: string, input: CreatePaymentDto) {
-    const { payment, itemSummary } = await this.payments.manager.transaction(async (manager) => {
+    const { payment, user, itemSummary } = await this.payments.manager.transaction(async (manager) => {
       const order = await manager.getRepository(Order).findOne({
         where: { id: input.orderId, user: { id: userId } },
         lock: { mode: 'pessimistic_write', tables: ['orders'] },
       });
       if (!order) throw new NotFoundException('Pedido não encontrado');
+      const user = await manager.getRepository(User).findOne({ where: { id: userId } });
+      if (!user) throw new NotFoundException('Usuário não encontrado');
       if (order.status !== OrderStatus.CREATED) {
         throw new ConflictException('O pedido já possui um pagamento em andamento ou foi finalizado');
       }
@@ -51,7 +53,7 @@ export class PaymentsService {
       order.status = OrderStatus.PAYMENT_PENDING;
       await manager.getRepository(Order).save(order);
       const payment = manager.getRepository(Payment).create({
-        user: { id: userId } as User,
+        user,
         order,
         merchantOrderId: `FD${randomUUID().replaceAll('-', '').toUpperCase()}`,
         amount: order.totalAmount,
@@ -62,13 +64,14 @@ export class PaymentsService {
       await manager.getRepository(Payment).save(payment);
       return {
         payment,
+        user,
         itemSummary: items.map((item) => `${item.name} x${item.quantity}`).join(', ').slice(0, 255),
       };
     });
 
     let gatewayResult: GatewayPaymentResult;
     try {
-      gatewayResult = await this.gateway.createPayment({
+      gatewayResult = await this.gateway.createPayin({
         orderId: payment.merchantOrderId,
         userId,
         amount: payment.amount,
@@ -77,6 +80,11 @@ export class PaymentsService {
         content: input.content || itemSummary,
         method: input.method,
         returnUrl: input.returnUrl,
+        customer: {
+          name: user.fullName,
+          email: user.email,
+          identifyNumber: input.customer.identifyNumber,
+        },
       });
     } catch (error) {
       // On timeouts the provider may have created the order and still send a webhook.
@@ -203,17 +211,26 @@ export class PaymentsService {
   }
 
   private toResponse(payment: Payment) {
+    const mockWebhook = payment.providerResponse?.mock_webhook;
+    const providerResponse = payment.providerResponse ?? {};
     return {
       id: payment.id,
       orderId: payment.order?.id ?? null,
       paymentReference: payment.merchantOrderId,
       providerTransactionId: payment.providerTransactionId,
+      code: providerResponse.code ?? null,
+      msg: providerResponse.msg ?? null,
+      trade_no: providerResponse.trade_no ?? payment.providerTransactionId,
+      out_trade_no: providerResponse.out_trade_no ?? payment.merchantOrderId,
+      web_url: payment.checkoutUrl,
+      qr_code: providerResponse.qr_code ?? null,
       amount: payment.amount,
       currency: payment.currency,
       subject: payment.subject,
       checkoutUrl: payment.checkoutUrl,
       status: payment.status,
       paymentInstructions: this.paymentInstructions(payment.providerResponse),
+      ...(mockWebhook ? { mockWebhook } : {}),
       createdAt: payment.createdAt,
       updatedAt: payment.updatedAt,
     };
@@ -267,6 +284,7 @@ export class PaymentsService {
   private mapProviderStatus(providerStatus: string): PaymentStatus | null {
     switch (providerStatus.toUpperCase()) {
       case 'SUCCESS':
+      case 'TRADE_SUCCESS':
         return PaymentStatus.PAID;
       case 'PROCESSING':
         return PaymentStatus.PENDING;

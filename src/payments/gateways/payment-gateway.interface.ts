@@ -7,7 +7,12 @@ export interface CreateGatewayPayment {
   currency: string;
   subject: string;
   content?: string;
-  method?: string;
+  method?: 'PIX' | 'CreditCard';
+  customer: {
+    name: string;
+    email: string;
+    identifyNumber: string;
+  };
   returnUrl: string;
 }
 
@@ -18,7 +23,7 @@ export interface GatewayPaymentResult {
 }
 
 export interface PaymentGateway {
-  createPayment(input: CreateGatewayPayment): Promise<GatewayPaymentResult>;
+  createPayin(input: CreateGatewayPayment): Promise<GatewayPaymentResult>;
   verifyWebhookSignature(
     rawBody: Buffer,
     headers: Record<string, string | string[] | undefined>,
