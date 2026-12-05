@@ -6,6 +6,7 @@ import { UsersModule } from './users/users.module';
 import { HistoryModule } from './history/history.module';
 import { PaymentsModule } from './payments/payments.module';
 import { OrdersModule } from './orders/orders.module';
+import { getDatabaseOptions } from './database/database-options';
 
 @Module({
   imports: [
@@ -13,12 +14,7 @@ import { OrdersModule } from './orders/orders.module';
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        type: 'postgres' as const,
-        host: config.get<string>('DB_HOST', 'localhost'),
-        port: Number(config.get<string>('DB_PORT') || 5432),
-        username: config.get<string>('DB_USERNAME', 'postgres'),
-        password: config.get<string>('DB_PASSWORD', 'postgres'),
-        database: config.get<string>('DB_DATABASE', 'fast_delivery'),
+        ...getDatabaseOptions(config),
         autoLoadEntities: true,
         synchronize: config.get<string>('DB_SYNCHRONIZE', 'false') === 'true',
       }),
