@@ -1,7 +1,21 @@
-import { Body, Controller, Headers, HttpCode, HttpStatus, Post, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Req,
+} from '@nestjs/common';
 import { ApiHeader, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
-import { OkResponse, UnauthorizedResponse } from '../common/Swagger/responses/api-responses';
+import {
+  BadRequestResponse,
+  NotFoundResponse,
+  OkModelResponse,
+  UnauthorizedResponse,
+} from '../common/Swagger/responses/api-responses';
+import { WebhookAckResponseDto } from '../common/Swagger/responses/response.dto';
 import { PagsmileNotificationDto } from './dto/pagsmile-notification.dto';
 import { PaymentsService } from './payments.service';
 
@@ -16,10 +30,12 @@ export class PagsmileWebhookController {
     name: 'Pagsmile-Signature',
     description: 'Assinatura HMAC-SHA256 do corpo original da notificação',
     required: true,
-    example: 't=1796428099,v2=190e06a3a04a09344407d017636953a2484a80042625acd1363325f556142843',
+    example: 't=<unix_timestamp>,v2=<HMAC-SHA256_hex>',
   })
-  @OkResponse('Notificação Pagsmile recebida')
+  @OkModelResponse(WebhookAckResponseDto, 'Notificação Pagsmile recebida')
+  @BadRequestResponse()
   @UnauthorizedResponse()
+  @NotFoundResponse()
   handle(
     @Body() body: PagsmileNotificationDto,
     @Req() request: Request & { rawBody?: Buffer },
